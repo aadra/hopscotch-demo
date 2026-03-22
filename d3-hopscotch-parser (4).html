@@ -1,0 +1,958 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>hopscotch · Document Parser</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --green:#1D9E75;--gl:#E1F5EE;--gd:#0F6E56;
+  --amber:#BA7517;--al:#FAEEDA;
+  --red:#E24B4A;--rl:#FEF0F0;
+  --bg:#F5F4F0;--sf:#FFF;--bd:#E0DDD6;--bs:#EDEADE;
+  --tx:#1A1A18;--mu:#888780;--mo:'Courier New',monospace;
+}
+body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--tx);padding:36px 16px 100px;display:flex;flex-direction:column;align-items:center}
+.ph{text-align:center;margin-bottom:28px}
+.badge{display:inline-block;font-family:var(--mo);font-size:10px;background:var(--gl);color:var(--gd);border:.5px solid var(--green);border-radius:20px;padding:2px 10px;margin-bottom:8px}
+.pt{font-size:22px;font-weight:600;margin-bottom:4px}
+.ps{font-size:13px;color:var(--mu)}
+.card{background:var(--sf);border-radius:16px;padding:28px;width:100%;max-width:680px;box-shadow:0 1px 4px rgba(0,0,0,.06),0 0 0 .5px var(--bd);margin-bottom:16px}
+
+/* drop zone */
+.dz{position:relative;border:1.5px dashed var(--bd);border-radius:12px;padding:2.5rem 1.5rem;text-align:center;cursor:pointer;background:var(--bg);transition:border-color .2s,background .2s}
+.dz.drag{border-color:var(--green);background:var(--gl)}
+.dz input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}
+.dzi{font-size:28px;margin-bottom:8px}
+.dzt{font-size:14px;font-weight:500;margin-bottom:4px}
+.dzs{font-size:12px;color:var(--mu)}
+.fmts{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin-top:10px}
+.fmt{font-size:10px;font-weight:600;font-family:var(--mo);padding:3px 8px;border-radius:4px;background:var(--sf);border:.5px solid var(--bd);color:var(--mu)}
+.status{margin-top:12px;padding:10px 14px;background:var(--bg);border:.5px solid var(--bd);border-radius:8px;font-size:12px;font-family:var(--mo);color:var(--mu);display:none;line-height:1.5}
+.status.show{display:block}
+.status.err{color:var(--red);border-color:#f09595;background:var(--rl)}
+.status.ok{color:var(--gd);border-color:var(--green);background:var(--gl)}
+
+/* ── EDITOR ── */
+.editor{display:none;margin-top:24px}
+.editor.show{display:block}
+.ed-hdr{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}
+.ed-title{font-size:14px;font-weight:500}
+.ed-src{font-size:12px;color:var(--mu);font-weight:400}
+.ed-hint{font-size:11px;color:var(--mu);margin-bottom:12px;line-height:1.5}
+
+/* Row list */
+.row-list{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
+
+/* Each editor row */
+.erow{border:.5px solid var(--bd);border-radius:10px;background:var(--bg);overflow:hidden}
+.erow-head{display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--sf);border-bottom:.5px solid var(--bd)}
+.erow-label{font-size:11px;font-weight:600;font-family:var(--mo);color:var(--mu);min-width:20px}
+.erow-type{font-size:11px;color:var(--mu);flex:1}
+.erow-type b{color:var(--tx)}
+.btn-pair{font-size:11px;padding:3px 10px;border-radius:12px;border:.5px solid var(--bd);background:var(--sf);cursor:pointer;color:var(--mu);transition:all .15s}
+.btn-pair:hover{border-color:var(--green);color:var(--green)}
+.btn-pair.active{background:var(--gl);border-color:var(--green);color:var(--gd)}
+.btn-unpair{font-size:11px;padding:3px 10px;border-radius:12px;border:.5px solid var(--bd);background:var(--sf);cursor:pointer;color:var(--mu);transition:all .15s}
+.btn-unpair:hover{border-color:var(--red);color:var(--red)}
+.btn-rowdel{width:20px;height:20px;border-radius:50%;border:.5px solid var(--bd);background:transparent;cursor:pointer;font-size:14px;color:var(--mu);display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:all .15s}
+.btn-rowdel:hover{background:var(--rl);color:var(--red);border-color:#f09595}
+
+/* Module slots inside a row */
+.erow-slots{display:flex;gap:8px;padding:8px 10px}
+.slot{flex:1;display:flex;align-items:center;gap:6px;background:var(--sf);border:.5px solid var(--bd);border-radius:7px;padding:7px 9px;min-width:0}
+.slot input{flex:1;border:none;background:transparent;font-size:12.5px;font-weight:500;color:var(--tx);outline:none;min-width:0}
+.slot input::placeholder{color:#ccc}
+.slot-num{font-family:var(--mo);font-size:9px;color:#bbb;flex-shrink:0}
+
+/* pairing pending highlight */
+.erow.pairing-a .erow-head{background:var(--gl)}
+.erow.pairing-b .erow-head{background:#fffbe6}
+
+.add-row-btn{display:flex;gap:8px;margin-bottom:10px}
+.btn-add{font-size:12px;padding:6px 14px;border-radius:20px;border:.5px solid var(--bd);background:var(--sf);cursor:pointer;color:var(--tx);transition:background .15s}
+.btn-add:hover{background:var(--bg)}
+
+.count-hint{font-size:11px;color:var(--mu);text-align:right;margin-bottom:10px}
+.count-hint.warn{color:var(--amber)}
+.count-hint.err{color:var(--red)}
+.btn-build{width:100%;padding:11px;border-radius:12px;background:var(--green);color:#fff;border:none;font-size:14px;font-weight:500;cursor:pointer;transition:background .15s}
+.btn-build:hover{background:var(--gd)}
+.btn-build:disabled{background:#ccc;cursor:not-allowed}
+
+/* ── GRID CARD ── */
+#grid-card{display:none}
+.connector-line{stroke:#DEDBD4;stroke-width:2;stroke-linecap:round}
+.connector-line.done{stroke:#9FE1CB}
+.tile-num-txt{font-size:9px;font-family:monospace;fill:#bbb}
+.tile-pct-txt{font-size:9.5px;font-family:monospace;opacity:.85}
+.tile-score-txt{font-size:9.5px;font-family:monospace;font-weight:600}
+.tile-lbl-txt{font-size:12.5px;font-weight:600}
+
+.controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+.ctrl{padding:7px 18px;border-radius:20px;border:.5px solid var(--bd);background:var(--bg);font-size:12px;font-weight:500;cursor:pointer;color:var(--mu);transition:all .15s}
+.ctrl:hover{background:var(--sf);color:var(--tx)}
+.ctrl.pri{background:var(--green);color:#fff;border-color:var(--green)}
+.ctrl.pri:hover{background:var(--gd)}
+.legend{display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;padding-top:14px;border-top:.5px solid var(--bs)}
+.leg{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--mu)}
+.leg-tile{width:18px;height:14px;border-radius:3px;border:1px solid}
+</style>
+</head>
+<body>
+
+<div class="ph">
+  <div class="badge">hopscotch v0.1.4</div>
+  <div class="pt">Document → Hopscotch Grid</div>
+  <div class="ps">Upload a document · modules extracted locally · no server, no LLM</div>
+</div>
+
+<div class="card" id="upload-card">
+  <div class="dz" id="dz">
+    <input type="file" id="fi" accept=".txt,.md,.csv,.html,.htm,.json,.pdf,.docx"/>
+    <div class="dzi">📄</div>
+    <div class="dzt">Drop a document here, or click to choose a file</div>
+    <div class="dzs">Parsed entirely in your browser — no upload, no server</div>
+    <div class="fmts">
+      <span class="fmt">.txt</span><span class="fmt">.md</span><span class="fmt">.pdf</span>
+      <span class="fmt">.docx</span><span class="fmt">.csv</span><span class="fmt">.html</span><span class="fmt">.json</span>
+    </div>
+  </div>
+  <div class="status" id="status"></div>
+
+  <div class="editor" id="editor">
+    <div class="ed-hdr">
+      <div class="ed-title">Arrange modules <span class="ed-src" id="esrc"></span></div>
+    </div>
+    <div class="ed-hint">
+      Each row is a <b>single</b> tile (centred) or a <b>pair</b> (two tiles side by side).<br>
+      To pair any two singles: click <b>Pair ↔</b> on one (it turns green), then click <b>Pair ↔</b> on any other single. They merge at the first row's position. The grid reads <b>bottom → top</b>.
+    </div>
+    <div class="add-row-btn">
+      <button class="btn-add" onclick="addSingleRow()">+ Single tile</button>
+      <button class="btn-add" onclick="addPairRow()">+ Pair of tiles</button>
+    </div>
+    <div class="row-list" id="rlist"></div>
+    <div class="count-hint" id="chint"></div>
+    <button class="btn-build" id="bbtn" onclick="buildGrid()" disabled>Build hopscotch grid →</button>
+  </div>
+</div>
+
+<div class="card" id="grid-card">
+
+  <!-- Tile editor panel — shown when a tile is clicked -->
+  <div id="tile-editor" style="display:none;margin-bottom:16px;background:var(--bg);border:.5px solid var(--bd);border-radius:10px;padding:14px 16px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <div style="font-size:13px;font-weight:600" id="te-title">—</div>
+      <button onclick="closeTileEditor()" style="border:none;background:none;cursor:pointer;font-size:18px;color:var(--mu);line-height:1">×</button>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+      <div>
+        <div style="font-size:11px;color:var(--mu);margin-bottom:6px;font-family:var(--mo)">Completion <span id="te-comp-val" style="color:var(--tx);font-weight:600">0%</span></div>
+        <input type="range" id="te-comp" min="0" max="100" value="0" step="1"
+          oninput="onTileEditorChange()"
+          style="width:100%;accent-color:var(--green)"/>
+      </div>
+      <div>
+        <div style="font-size:11px;color:var(--mu);margin-bottom:6px;font-family:var(--mo)">Score <span id="te-score-val" style="color:var(--tx);font-weight:600">—</span></div>
+        <input type="range" id="te-score" min="0" max="100" value="0" step="1"
+          oninput="onTileEditorChange()"
+          style="width:100%;accent-color:var(--amber)"/>
+        <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--mu);margin-top:3px">
+          <span>0</span><span>50</span><span>100</span>
+        </div>
+      </div>
+    </div>
+    <div style="margin-top:10px;display:flex;gap:8px;align-items:center">
+      <div id="te-swatch" style="width:32px;height:32px;border-radius:6px;border:3px solid #ccc;flex-shrink:0;transition:background .2s,border-color .2s"></div>
+      <div id="te-hint" style="font-size:11px;color:var(--mu);line-height:1.5">Border = completion level · Fill = score quality</div>
+    </div>
+  </div>
+
+  <svg id="chart" width="100%" style="display:block"></svg>
+
+  <div class="controls">
+    <button class="ctrl pri" onclick="advance()">Advance ↗</button>
+    <button class="ctrl" onclick="loadDemoData()">Demo data</button>
+    <button class="ctrl" onclick="resetGrid()">Reset</button>
+    <button class="ctrl" onclick="backEdit()">← Edit modules</button>
+  </div>
+
+  <div class="legend">
+    <div style="font-size:11px;color:var(--mu);width:100%;margin-bottom:10px;line-height:1.7">
+      <b style="color:var(--tx)">Border colour</b> = completion status<br>
+      <b style="color:var(--tx)">Fill height</b> = score (rises from bottom, 0–100)
+    </div>
+    <div class="leg">
+      <div class="leg-tile" style="background:#F5F4F0;border:1px solid #DEDBD4"></div>
+      Not started
+    </div>
+    <div class="leg">
+      <div class="leg-tile" style="background:#F5F4F0;border:3px solid #BA7517"></div>
+      In progress (border thickens)
+    </div>
+    <div class="leg">
+      <div class="leg-tile" style="background:#F5F4F0;border:5px solid #1D9E75"></div>
+      Completed
+    </div>
+    <div class="leg" style="margin-top:4px">
+      <div class="leg-tile" style="background:linear-gradient(to top,rgba(180,172,180,0.45) 60%,#F5F4F0 40%);border:1px solid #DEDBD4"></div>
+      Score 60/100 (fill at 60% height)
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+<script>
+// ═══════════════════════════════════════════════════════
+//  FILE PARSERS (unchanged)
+// ═══════════════════════════════════════════════════════
+async function parsePDF(file){
+  pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  const url=URL.createObjectURL(file);const pdf=await pdfjsLib.getDocument(url).promise;
+  const pages=[];
+  for(let i=1;i<=pdf.numPages;i++){const page=await pdf.getPage(i);const c=await page.getTextContent();pages.push(c.items.map(s=>s.str).join(' '));}
+  URL.revokeObjectURL(url);return pages.join('\n');
+}
+async function parseDOCX(file){const buf=await file.arrayBuffer();const r=await mammoth.extractRawText({arrayBuffer:buf});return r.value||'';}
+function htmlToText(html){
+  return html.replace(/<(h[1-6]|p|div|li|tr|section|article|header|footer|br)[^>]*>/gi,'\n')
+    .replace(/<[^>]+>/g,'').replace(/&nbsp;/g,' ').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"')
+    .replace(/[ \t]+/g,' ').replace(/\n[ \t]*/g,'\n').trim();
+}
+function jsonToText(raw){
+  let obj;try{obj=JSON.parse(raw);}catch(_){return raw;}
+  const TK=/^(title|name|label|heading|module|chapter|section|topic|unit|lesson|step|phase|stage|subject|task|item|header)s?$/i;
+  const lines=[];
+  function walk(node,d){
+    if(d>8)return;
+    if(typeof node==='string'&&node.trim().length>2&&node.trim().length<120)lines.push(node.trim());
+    else if(Array.isArray(node))node.forEach(n=>walk(n,d+1));
+    else if(node&&typeof node==='object'){for(const[k,v]of Object.entries(node)){if(TK.test(k)&&typeof v==='string'&&v.trim().length>2)lines.push(`## ${v.trim()}`);else walk(v,d+1);}}
+  }
+  walk(obj,0);return lines.join('\n');
+}
+async function parseFile(file){
+  const name=file.name.toLowerCase();
+  if(name.endsWith('.pdf'))return parsePDF(file);
+  if(name.endsWith('.docx'))return parseDOCX(file);
+  return new Promise((res,rej)=>{
+    const r=new FileReader();r.onerror=rej;
+    r.onload=e=>{let text=e.target.result;if(name.endsWith('.html')||name.endsWith('.htm'))text=htmlToText(text);else if(name.endsWith('.json'))text=jsonToText(text);res(text);};
+    r.readAsText(file);
+  });
+}
+
+// ═══════════════════════════════════════════════════════
+//  NLP (unchanged)
+// ═══════════════════════════════════════════════════════
+const STOP=new Set(`a an the and or but in on at to for of with by from is are was were be been being have has had do does did will would could should may might shall must can this that these those i me my we our you your he she it his her its they them their what which who whom when where how all each every some any few more most other into through during before after above below between up down out off over under again further then once here there because while both either neither just also than so if no not about against`.split(' '));
+function tokenize(t){return t.toLowerCase().replace(/[^a-z0-9\s\-]/g,' ').split(/\s+/).filter(w=>w.length>3&&!STOP.has(w)&&!/^\d+$/.test(w));}
+function tfidf(docs){const N=docs.length,df={};const tfM=docs.map(doc=>{const tokens=tokenize(doc),tf={};for(const t of tokens)tf[t]=(tf[t]||0)+1;const tot=tokens.length||1;Object.keys(tf).forEach(k=>tf[k]/=tot);return tf;});tfM.forEach(tf=>{for(const k of Object.keys(tf))df[k]=(df[k]||0)+1});const scores={};tfM.forEach(tf=>{for(const[k,v]of Object.entries(tf)){const idf=Math.log((N+1)/(df[k]+1))+1;scores[k]=(scores[k]||0)+v*idf;}});return scores;}
+function headingBonus(text){const b={};const re=/(?:^|\n)[ \t]*(#{1,3}\s*.+|[A-Z][A-Z\s]{4,}|(?:Chapter|Module|Unit|Lesson|Section|Part|Step|Phase|Topic|Stage)\s+[\d.IVX]*[:\s].+)/gm;let m;while((m=re.exec(text))!==null)tokenize(m[1]).forEach(t=>b[t]=(b[t]||0)+3);return b;}
+function extractHeadings(text){const found=[];const pats=[/(?:^|\n)[ \t]*#{1,3}[ \t]+(.+)/gm,/(?:^|\n)[ \t]*(Chapter\s+\d+[:\s\-–].+)/gim,/(?:^|\n)[ \t]*(Module\s+\d+[:\s\-–].+)/gim,/(?:^|\n)[ \t]*(Unit\s+\d+[:\s\-–].+)/gim,/(?:^|\n)[ \t]*(Lesson\s+\d+[:\s\-–].+)/gim,/(?:^|\n)[ \t]*(Section\s+[\d.]+[:\s\-–].+)/gim,/(?:^|\n)[ \t]*(Part\s+[IVX\d]+[:\s\-–].+)/gim,/(?:^|\n)[ \t]*(Phase\s+\d+[:\s\-–].+)/gim,/(?:^|\n)[ \t]*(Step\s+\d+[:\s\-–].+)/gim,/(?:^|\n)[ \t]*(Topic\s+\d+[:\s\-–].+)/gim,/(?:^|\n)[ \t]*(Stage\s+\d+[:\s\-–].+)/gim,/(?:^|\n)([A-Z][A-Z\s]{6,})\n/gm];for(const re of pats){let m;const r=new RegExp(re.source,re.flags);while((m=r.exec(text))!==null){const c=m[1].replace(/^[#\s*_\-]+/,'').replace(/\s+/g,' ').trim();if(c.length>3&&c.length<100)found.push(c);}}return[...new Set(found)];}
+function cleanLabel(s){return s.replace(/^(#+|Module|Chapter|Unit|Lesson|Section|Part|Step|Phase|Topic|Stage)\s*[\d.IVX]*[:\s\-–—]*/i,'').replace(/\s+/g,' ').trim().replace(/^./,c=>c.toUpperCase());}
+function extractPhrases(text){const phrases=[],pats=[/\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)\b/g,/\b([a-z]+(?:-[a-z]+)+)\b/g];for(const pat of pats){let m;const r=new RegExp(pat.source,pat.flags);while((m=r.exec(text))!==null){const p=m[1].trim(),wc=p.split(/\s+/).length;if(wc>=2&&wc<=5)phrases.push(p);}}return phrases;}
+function chunkText(text,size=600){const w=text.split(/\s+/),c=[];for(let i=0;i<w.length;i+=size)c.push(w.slice(i,i+size).join(' '));return c;}
+function clusterLabels(labels,max){if(labels.length<=max)return labels;const step=labels.length/max;return Array.from({length:max},(_,i)=>labels[Math.floor(i*step)]);}
+function extractModules(text,mn=4,mx=13){
+  const rawH=extractHeadings(text).map(cleanLabel).filter(h=>h.length>2);
+  if(rawH.length>=mn){const d=[...new Set(rawH)];return d.length<=mx?d.slice(0,mx):clusterLabels(d,mx);}
+  const chunks=chunkText(text,600);const scores=tfidf(chunks.length>1?chunks:[text]);const bonus=headingBonus(text);
+  for(const[t,b]of Object.entries(bonus))scores[t]=(scores[t]||0)+b;
+  const phrases=extractPhrases(text);const pfreq={};
+  for(const p of phrases)pfreq[p.toLowerCase()]=(pfreq[p.toLowerCase()]||0)+1;
+  const threshold=Object.keys(pfreq).length<mx*2?1:2;
+  for(const[p,freq]of Object.entries(pfreq))if(freq>=threshold)tokenize(p).forEach(t=>scores[t]=(scores[t]||0)+freq*0.5);
+  const candidates=[],used=new Set();
+  for(const[p]of Object.entries(pfreq).sort((a,b)=>b[1]-a[1])){if(candidates.length>=mx*2)break;candidates.push(p.replace(/^./,c=>c.toUpperCase()));tokenize(p).forEach(t=>used.add(t));}
+  for(const[t]of Object.entries(scores).sort((a,b)=>b[1]-a[1])){if(used.has(t))continue;if(candidates.length>=mx*2)break;candidates.push(t.replace(/^./,c=>c.toUpperCase()));used.add(t);}
+  const d=[...new Set(candidates)];while(d.length<mn)d.push(`Topic ${d.length+1}`);
+  return clusterLabels(d,mx).slice(0,mx);
+}
+
+// ═══════════════════════════════════════════════════════
+//  EDITOR STATE
+//  editorRows: array of row descriptors
+//    { type:'single', modules:[{label}] }
+//    { type:'pair',   modules:[{label},{label}] }
+// ═══════════════════════════════════════════════════════
+let editorRows = [];
+let pairingRowIdx = null; // index of row awaiting a pair partner
+
+function moduleCount() {
+  return editorRows.reduce((s,r) => s + r.modules.length, 0);
+}
+
+// Convert flat label list → default row arrangement
+// auto-pair every other row to create natural hopscotch rhythm
+function labelsToRows(labels) {
+  const rows = [];
+  let i = 0;
+  while (i < labels.length) {
+    // Simple default: single, pair, single, pair…
+    if (i === 0 || rows.length % 2 === 0) {
+      rows.push({ type:'single', modules:[{label:labels[i]}] });
+      i++;
+    } else {
+      if (i + 1 < labels.length) {
+        rows.push({ type:'pair', modules:[{label:labels[i]},{label:labels[i+1]}] });
+        i += 2;
+      } else {
+        rows.push({ type:'single', modules:[{label:labels[i]}] });
+        i++;
+      }
+    }
+  }
+  return rows;
+}
+
+function addSingleRow() {
+  if (moduleCount() >= 13) return;
+  editorRows.push({ type:'single', modules:[{label:'New module'}] });
+  pairingRowIdx = null;
+  renderEditor();
+}
+
+function addPairRow() {
+  if (moduleCount() + 2 > 13) return;
+  editorRows.push({ type:'pair', modules:[{label:'Module A'},{label:'Module B'}] });
+  pairingRowIdx = null;
+  renderEditor();
+}
+
+function deleteRow(ri) {
+  editorRows.splice(ri, 1);
+  pairingRowIdx = null;
+  renderEditor();
+}
+
+function updateLabel(ri, mi, val) {
+  editorRows[ri].modules[mi].label = val;
+  updateCount();
+}
+
+// Pairing: click "Pair ↔" on a single row, then click "Pair ↔" on another single row
+// The two rows merge into one pair row
+function startPairing(ri) {
+  if (pairingRowIdx === null) {
+    pairingRowIdx = ri;
+    renderEditor();
+    return;
+  }
+  if (pairingRowIdx === ri) {
+    pairingRowIdx = null;
+    renderEditor();
+    return;
+  }
+  // Merge: keep the lower-index row's position, absorb the other's module into it
+  const a = Math.min(pairingRowIdx, ri);
+  const b = Math.max(pairingRowIdx, ri);
+  const modA = editorRows[a].modules[0];
+  const modB = editorRows[b].modules[0];
+  // Replace row a with the pair, delete row b
+  editorRows[a] = { type: 'pair', modules: [modA, modB] };
+  editorRows.splice(b, 1);
+  pairingRowIdx = null;
+  renderEditor();
+}
+
+function splitPair(ri) {
+  const row = editorRows[ri];
+  if (row.type !== 'pair') return;
+  const [a, b] = row.modules;
+  editorRows.splice(ri, 1,
+    { type:'single', modules:[a] },
+    { type:'single', modules:[b] }
+  );
+  pairingRowIdx = null;
+  renderEditor();
+}
+
+function esc(s){return String(s).replace(/"/g,'&quot;');}
+
+function updateCount() {
+  const n = moduleCount();
+  const h = document.getElementById('chint');
+  h.textContent = `${n} module${n!==1?'s':''} across ${editorRows.length} row${editorRows.length!==1?'s':''} · 4–13 modules required`;
+  h.className = 'count-hint' + (n<4||n>13?' err':n===13?' warn':'');
+  document.getElementById('bbtn').disabled = n<4||n>13;
+}
+
+function renderEditor() {
+  const list = document.getElementById('rlist');
+  list.innerHTML = '';
+  // Rows render top→down in editor = row[0] is the TOP of the hopscotch
+  // (which will be the LAST reached when playing bottom-to-top)
+  editorRows.forEach((row, ri) => {
+    const div = document.createElement('div');
+    div.className = 'erow' + (pairingRowIdx === ri ? ' pairing-a' : '');
+
+    // Row header
+    const head = document.createElement('div');
+    head.className = 'erow-head';
+
+    const lbl = document.createElement('span');
+    lbl.className = 'erow-label';
+    lbl.textContent = String(editorRows.length - ri).padStart(2,'0'); // display row number bottom-up
+    head.appendChild(lbl);
+
+    const typeLbl = document.createElement('span');
+    typeLbl.className = 'erow-type';
+    typeLbl.innerHTML = row.type === 'pair'
+      ? '<b>Pair</b> — two tiles side by side'
+      : '<b>Single</b> — one tile centred';
+    head.appendChild(typeLbl);
+
+    if (row.type === 'single') {
+      const pairBtn = document.createElement('button');
+      pairBtn.className = 'btn-pair' + (pairingRowIdx === ri ? ' active' : '');
+      pairBtn.textContent = pairingRowIdx === ri ? 'Cancel' : 'Pair ↔';
+      pairBtn.title = 'Click to select, then click another single row to pair them';
+      pairBtn.onclick = () => startPairing(ri);
+      head.appendChild(pairBtn);
+    } else {
+      const splitBtn = document.createElement('button');
+      splitBtn.className = 'btn-unpair';
+      splitBtn.textContent = 'Split ↕';
+      splitBtn.title = 'Split this pair back into two single rows';
+      splitBtn.onclick = () => splitPair(ri);
+      head.appendChild(splitBtn);
+    }
+
+    const delBtn = document.createElement('button');
+    delBtn.className = 'btn-rowdel';
+    delBtn.innerHTML = '×';
+    delBtn.onclick = () => deleteRow(ri);
+    head.appendChild(delBtn);
+    div.appendChild(head);
+
+    // Module slots
+    const slots = document.createElement('div');
+    slots.className = 'erow-slots';
+    row.modules.forEach((mod, mi) => {
+      // Assign a sequential module number across all rows
+      let seqNum = 0;
+      for (let r2 = 0; r2 < ri; r2++) seqNum += editorRows[r2].modules.length;
+      seqNum += mi + 1;
+
+      const slot = document.createElement('div');
+      slot.className = 'slot';
+      slot.innerHTML = `
+        <span class="slot-num">${String(seqNum).padStart(2,'0')}</span>
+        <input type="text" value="${esc(mod.label)}" placeholder="Module name"
+          onchange="updateLabel(${ri},${mi},this.value)"/>
+      `;
+      slots.appendChild(slot);
+    });
+    div.appendChild(slots);
+    list.appendChild(div);
+  });
+  updateCount();
+}
+
+// ═══════════════════════════════════════════════════════
+//  FILE UPLOAD
+// ═══════════════════════════════════════════════════════
+function setStatus(msg,type=''){const e=document.getElementById('status');e.textContent=msg;e.className='status show'+(type?' '+type:'');}
+
+async function handleFiles(files){
+  if(!files||!files.length)return;
+  const file=files[0];const ext=file.name.split('.').pop().toLowerCase();
+  const ok=['txt','md','csv','html','htm','json','pdf','docx'];
+  if(!ok.includes(ext)){setStatus(`Unsupported format ".${ext}".`,'err');return;}
+  setStatus(`Reading "${file.name}"…`);
+  let text='';
+  try{text=await parseFile(file);}catch(err){setStatus(`Could not read "${file.name}": ${err.message||err}`,'err');return;}
+  if(!text||text.trim().length<20){setStatus(`"${file.name}" appears empty or unreadable.`,'err');return;}
+  setStatus(`Analysing "${file.name}" (${text.trim().split(/\s+/).length.toLocaleString()} words)…`);
+  await new Promise(r=>setTimeout(r,30));
+  let labels;
+  try{labels=extractModules(text,4,13);}catch(err){setStatus(`Extraction failed: ${err.message}`,'err');return;}
+  editorRows = labelsToRows(labels);
+  pairingRowIdx = null;
+  setStatus(`✓ Extracted ${labels.length} modules. Arrange rows below — single (centred) or paired (side by side). Grid reads bottom → top.`,'ok');
+  document.getElementById('esrc').textContent=`— ${file.name}`;
+  document.getElementById('editor').classList.add('show');
+  renderEditor();
+}
+
+// ═══════════════════════════════════════════════════════
+//  HOPSCOTCH LAYOUT — bottom-to-top
+//  editorRows[0] = topmost row visually in editor
+//                = LAST row reached (highest on grid)
+//  editorRows[last] = first row reached (bottom of grid)
+// ═══════════════════════════════════════════════════════
+const PAD = 24;
+const NS  = 'http://www.w3.org/2000/svg';
+const TILE_H = 80;
+const GAP    = 10;
+
+// ── Score → fill hue ────────────────────────────────────────────
+// score: 0–100
+// Returns an rgb() string for the fill colour.
+// 0–40   → cool blue-grey  (low, needs work)
+// 40–70  → amber/orange    (mid, progressing)
+// 70–100 → teal/green      (high, strong)
+function scoreToFill(score, opacity) {
+  // Colour stops: [score, r, g, b]
+  const stops = [
+    [  0,  90, 140, 180],  // steel blue
+    [ 40, 186, 117,  23],  // amber
+    [ 70,  29, 158, 117],  // teal green
+    [100,  15, 110,  86],  // deep green
+  ];
+  let lo = stops[0], hi = stops[stops.length - 1];
+  for (let i = 0; i < stops.length - 1; i++) {
+    if (score >= stops[i][0] && score <= stops[i+1][0]) {
+      lo = stops[i]; hi = stops[i+1]; break;
+    }
+  }
+  const t = lo[0] === hi[0] ? 0 : (score - lo[0]) / (hi[0] - lo[0]);
+  const r = Math.round(lo[1] + t*(hi[1]-lo[1]));
+  const gg = Math.round(lo[2] + t*(hi[2]-lo[2]));
+  const b  = Math.round(lo[3] + t*(hi[3]-lo[3]));
+  if (opacity !== undefined) return `rgba(${r},${gg},${b},${opacity})`;
+  return `rgb(${r},${gg},${b})`;
+}
+
+// ── Completion → border colour + thickness ────────────────────
+// Border is the ONLY visual carrier of completion state.
+// future  → 1px thin grey
+// active  → amber, width scales 2px→4px as completion goes 0→1
+// done    → 5px solid green
+function completionBorder(state, completion) {
+  if (state === 'done')   return { color: '#1D9E75', width: 5 };
+  if (state === 'active') return { color: '#BA7517', width: 2 + completion * 2 };
+  return { color: '#DEDBD4', width: 1 };
+}
+
+// Background tints — kept very light so score fill reads clearly
+const STATE_COL = {
+  done:   { bg:'#F9FEFB', tx:'#0F6E56' },
+  active: { bg:'#FFFDF9', tx:'#633806' },
+  future: { bg:'#F5F4F0', tx:'#888780' },
+};
+
+function svgEl(tag,attrs,txt){
+  const e=document.createElementNS(NS,tag);
+  for(const[k,v]of Object.entries(attrs))e.setAttribute(k,v);
+  if(txt!==undefined)e.textContent=txt;
+  return e;
+}
+
+let gridData = []; // flat list of tile objects in play-order (bottom→top)
+
+function buildGrid() {
+  // editorRows are listed top→bottom in editor UI.
+  // Reverse so index 0 = bottom of grid (first step).
+  const reversed = [...editorRows].reverse();
+  let seqIdx = 0;
+  const flat = [];
+  reversed.forEach((row, rowId) => {
+    row.modules.forEach(mod => {
+      flat.push({
+        label:      mod.label,
+        rowId:      rowId,
+        rowType:    row.type,
+        seqIdx:     seqIdx++,
+        completion: 0,
+        score:      null,   // null = no score yet; 0–100 when set
+        state:      'future',
+        isCurrent:  false,
+      });
+    });
+  });
+  // Activate the whole first row (may be 1 or 2 tiles)
+  if (flat.length > 0) {
+    const firstRowId = flat[0].rowId;
+    flat.filter(t => t.rowId === firstRowId).forEach(t => { t.state = 'active'; t.isCurrent = true; });
+  }
+  gridData = flat;
+  document.getElementById('upload-card').style.display = 'none';
+  document.getElementById('grid-card').style.display   = 'block';
+  renderGrid();
+}
+
+function renderGrid() {
+  const svg = document.getElementById('chart');
+  const W   = svg.getBoundingClientRect().width || 624;
+  const iW  = W - PAD * 2;
+  const unitW = (iW - GAP) / 2; // width of one slot
+
+  svg.innerHTML = '';
+
+  // Group flat gridData by rowId → visual rows, preserving order
+  const rowMap = new Map();
+  gridData.forEach(t => {
+    if (!rowMap.has(t.rowId)) rowMap.set(t.rowId, []);
+    rowMap.get(t.rowId).push(t);
+  });
+  const visualRows = [...rowMap.values()];
+
+  // Assign geometry bottom-to-top:
+  // visualRows[0] is bottom of grid → highest y value
+  const totalRows = visualRows.length;
+  const totalH    = totalRows * TILE_H + (totalRows - 1) * GAP;
+
+  // Build defs for clip paths
+  const defs = svgEl('defs',{});
+  const tileGeom = []; // parallel to visualRows, stores {x,y,w} per tile in row
+
+  visualRows.forEach((row, ri) => {
+    // ri=0 is bottom row → y is largest
+    const y = totalH - (ri + 1) * TILE_H - ri * GAP;
+    const geoms = [];
+
+    if (row.length === 1) {
+      // Single tile: centred
+      const w = unitW;
+      const x = (iW - w) / 2;
+      geoms.push({x, y, w});
+    } else {
+      // Pair: two tiles side by side spanning full width
+      geoms.push({x: 0,          y, w: unitW});
+      geoms.push({x: unitW + GAP, y, w: unitW});
+    }
+
+    row.forEach((tile, ti) => {
+      const g = geoms[ti];
+      const clipId = `clip-${tile.seqIdx}`;
+      const cp = svgEl('clipPath',{id:clipId});
+      cp.appendChild(svgEl('rect',{x:g.x,y:g.y,width:g.w,height:TILE_H,rx:10}));
+      defs.appendChild(cp);
+    });
+
+    tileGeom.push(geoms);
+  });
+
+  svg.setAttribute('height', totalH + PAD * 2);
+  svg.appendChild(defs);
+
+  const g = svgEl('g',{transform:`translate(${PAD},${PAD})`});
+  svg.appendChild(g);
+
+  // ── Spine connectors (bottom-to-top between row centres)
+  for (let ri = 0; ri < visualRows.length - 1; ri++) {
+    const geomCurr = tileGeom[ri];
+    const geomNext = tileGeom[ri + 1];
+
+    // Centre x of current row
+    const cx1 = geomCurr.length === 1
+      ? geomCurr[0].x + geomCurr[0].w / 2
+      : iW / 2;
+    const cy1 = geomCurr[0].y; // top of current row
+
+    const cx2 = geomNext.length === 1
+      ? geomNext[0].x + geomNext[0].w / 2
+      : iW / 2;
+    const cy2 = geomNext[0].y + TILE_H; // bottom of row above
+
+    const rowDone = visualRows[ri].every(t => t.state === 'done');
+
+    g.appendChild(svgEl('line',{
+      class:'connector-line'+(rowDone?' done':''),
+      x1:cx1, y1:cy1 - 5,
+      x2:cx2, y2:cy2 + 5,
+    }));
+  }
+
+  // ── Tiles
+  visualRows.forEach((row, ri) => {
+    const geoms = tileGeom[ri];
+    row.forEach((tile, ti) => {
+      const gm      = geoms[ti];
+      const col     = STATE_COL[tile.state] || STATE_COL.future;
+      const border  = completionBorder(tile.state, tile.completion);
+      const hasSc   = tile.score !== null && tile.score !== undefined;
+      const sc      = hasSc ? Math.min(100, Math.max(0, tile.score)) : 0;
+      const compPct = Math.round(tile.completion * 100);
+
+      // Score fill: rises from the bottom. Height = (score/100) * TILE_H.
+      // Colour is a single neutral tint — let height carry the meaning.
+      const fillH   = hasSc ? (sc / 100) * TILE_H : 0;
+
+      const tg = svgEl('g', { 'data-seq': tile.seqIdx, style: 'cursor:pointer' });
+      tg.addEventListener('click', () => onTileClick(tile.seqIdx));
+
+      // Layer 1 — plain background
+      tg.appendChild(svgEl('rect', {
+        x: gm.x, y: gm.y, width: gm.w, height: TILE_H, rx: 10,
+        fill: col.bg,
+      }));
+
+      // Layer 2 — score fill rising from the bottom, clipped to tile shape
+      if (hasSc && sc > 0) {
+        tg.appendChild(svgEl('rect', {
+          x: gm.x,
+          y: gm.y + TILE_H - fillH,
+          width: gm.w,
+          height: fillH,
+          fill: '#C8C4BC',
+          opacity: 0.35,
+          'clip-path': `url(#clip-${tile.seqIdx})`,
+        }));
+      }
+
+      // Layer 3 — border only, colour = completion status
+      tg.appendChild(svgEl('rect', {
+        x: gm.x + border.width / 2,
+        y: gm.y + border.width / 2,
+        width:  gm.w - border.width,
+        height: TILE_H - border.width,
+        rx: Math.max(0, 10 - border.width / 2),
+        fill:           'none',
+        stroke:         border.color,
+        'stroke-width': border.width,
+      }));
+
+      // ── Tile sequence number — top left
+      tg.appendChild(svgEl('text', {
+        class: 'tile-num-txt',
+        x: gm.x + 9, y: gm.y + 14,
+        'dominant-baseline': 'middle',
+      }, String(tile.seqIdx + 1).padStart(2, '0')));
+
+      // ── Score number — bottom right, visible only when set
+      if (hasSc) {
+        tg.appendChild(svgEl('text', {
+          class: 'tile-score-txt',
+          x: gm.x + gm.w - 9,
+          y: gm.y + TILE_H - 11,
+          'text-anchor': 'end',
+          'dominant-baseline': 'middle',
+          fill: col.tx,
+          opacity: 0.6,
+        }, sc));
+      }
+
+      // ── Completion % — top right, coloured with border hue
+      if (compPct > 0) {
+        tg.appendChild(svgEl('text', {
+          class: 'tile-pct-txt',
+          x: gm.x + gm.w - 9, y: gm.y + 14,
+          'text-anchor': 'end',
+          'dominant-baseline': 'middle',
+          fill: border.color,
+        }, compPct + '%'));
+      }
+
+      // ── Label — vertically centred
+      const maxC   = Math.floor(gm.w / 7.0);
+      const lblTxt = tile.label.length > maxC ? tile.label.slice(0, maxC - 1) + '…' : tile.label;
+      tg.appendChild(svgEl('text', {
+        class: 'tile-lbl-txt',
+        x: gm.x + gm.w / 2,
+        y: gm.y + TILE_H / 2,
+        'text-anchor': 'middle',
+        'dominant-baseline': 'middle',
+        fill: col.tx,
+      }, lblTxt));
+
+      g.appendChild(tg);
+    });
+  });
+}
+
+// ─── Tile editor panel ──────────────────────────────────────────
+let activeTileEditor = null; // seqIdx of tile currently open in editor
+
+function onTileClick(seqIdx) {
+  const t = gridData[seqIdx];
+  if (!t) return;
+  openTileEditor(seqIdx);
+}
+
+function openTileEditor(seqIdx) {
+  const t = gridData[seqIdx];
+  activeTileEditor = seqIdx;
+  document.getElementById('te-title').textContent = `${String(seqIdx+1).padStart(2,'0')} · ${t.label}`;
+  document.getElementById('te-comp').value  = Math.round(t.completion * 100);
+  document.getElementById('te-score').value = t.score !== null ? t.score : 0;
+  document.getElementById('tile-editor').style.display = 'block';
+  updateTileEditorDisplay(t);
+  // Scroll editor into view
+  document.getElementById('tile-editor').scrollIntoView({ behavior:'smooth', block:'nearest' });
+}
+
+function closeTileEditor() {
+  document.getElementById('tile-editor').style.display = 'none';
+  activeTileEditor = null;
+}
+
+function onTileEditorChange() {
+  if (activeTileEditor === null) return;
+  const t    = gridData[activeTileEditor];
+  const comp = parseInt(document.getElementById('te-comp').value, 10) / 100;
+  const sc   = parseInt(document.getElementById('te-score').value, 10);
+
+  t.completion = comp;
+  t.score      = sc;
+
+  // Auto-update state based on completion
+  if (comp >= 1)      { t.state = 'done';   t.isCurrent = false; }
+  else if (comp > 0)  { t.state = 'active'; t.isCurrent = true;  }
+  else                { t.state = 'future'; t.isCurrent = false;  }
+
+  updateTileEditorDisplay(t);
+  renderGrid();
+}
+
+function updateTileEditorDisplay(t) {
+  const comp  = Math.round(t.completion * 100);
+  const sc    = t.score !== null && t.score !== undefined ? t.score : null;
+
+  document.getElementById('te-comp-val').textContent  = comp + '%';
+  document.getElementById('te-score-val').textContent = sc !== null ? sc + ' pts' : '—';
+
+  // Swatch: shows fill (score hue) + border (completion)
+  const swatch = document.getElementById('te-swatch');
+  const border = completionBorder(t.state, t.completion);
+  swatch.style.background   = sc !== null ? scoreToFill(sc, 0.25) : '#F5F4F0';
+  swatch.style.borderColor  = border.color;
+  swatch.style.borderWidth  = border.width + 'px';
+
+  const hint = document.getElementById('te-hint');
+  if (sc === null) {
+    hint.textContent = 'Border shows completion · Set a score to see the fill hue';
+  } else {
+    const scoreLabel = sc < 40 ? 'Low — needs more work'
+                     : sc < 70 ? 'Mid — making progress'
+                     :            'High — strong result';
+    const compLabel  = comp === 0    ? 'Not started'
+                     : comp < 100    ? `${comp}% through`
+                     :                 'Completed';
+    hint.textContent = `${compLabel} · ${scoreLabel}`;
+  }
+}
+
+// ─── Demo data ──────────────────────────────────────────────────
+// Seeds realistic completion + score values so both visual
+// dimensions are immediately visible without uploading a document.
+function loadDemoData() {
+  const demos = [
+    { completion: 1.0,  score: 88 },
+    { completion: 1.0,  score: 62 },
+    { completion: 1.0,  score: 91 },
+    { completion: 0.75, score: 55 },
+    { completion: 0.75, score: 73 },
+    { completion: 0.40, score: 34 },
+    { completion: 0.40, score: 48 },
+    { completion: 0.10, score: 20 },
+    { completion: 0,    score: null },
+    { completion: 0,    score: null },
+    { completion: 0,    score: null },
+    { completion: 0,    score: null },
+    { completion: 0,    score: null },
+  ];
+
+  gridData.forEach((t, i) => {
+    const d = demos[i] || { completion: 0, score: null };
+    t.completion = d.completion;
+    t.score      = d.score;
+    if      (d.completion >= 1)   { t.state = 'done';   t.isCurrent = false; }
+    else if (d.completion > 0)    { t.state = 'active';  t.isCurrent = false; }
+    else                          { t.state = 'future'; t.isCurrent = false; }
+  });
+
+  // Mark first incomplete as current
+  const firstIncomplete = gridData.find(t => t.state !== 'done');
+  if (firstIncomplete) firstIncomplete.isCurrent = true;
+
+  renderGrid();
+}
+
+function advance() {
+  // Find the currently active row
+  const activeTiles = gridData.filter(t => t.isCurrent);
+  if (activeTiles.length === 0) return;
+
+  // A pair row: both tiles must be marked done together before the row
+  // can advance. Each click on Advance completes one tile in the pair.
+  // When both are done the whole row advances.
+  const activeRowId = activeTiles[0].rowId;
+  const rowTiles    = gridData.filter(t => t.rowId === activeRowId);
+
+  // Find first incomplete tile in this row and complete it
+  const incomplete = rowTiles.find(t => t.state !== 'done');
+  if (incomplete) {
+    incomplete.state = 'done'; incomplete.completion = 1; incomplete.isCurrent = false;
+  }
+
+  // Check if the whole row is now done
+  const rowFullyDone = rowTiles.every(t => t.state === 'done');
+
+  if (rowFullyDone) {
+    // Activate all tiles in the next row
+    const doneRowIds = new Set(gridData.filter(t => t.state === 'done').map(t => t.rowId));
+    const nextRowId  = [...new Set(gridData.filter(t => !doneRowIds.has(t.rowId)).map(t => t.rowId))][0];
+    if (nextRowId !== undefined) {
+      gridData.filter(t => t.rowId === nextRowId).forEach(t => { t.state = 'active'; t.isCurrent = true; });
+    }
+  }
+
+  renderGrid();
+}
+
+function resetGrid() {
+  gridData.forEach(t => { t.state = 'future'; t.completion = 0; t.isCurrent = false; });
+  if (gridData.length > 0) {
+    const firstRowId = gridData[0].rowId;
+    gridData.filter(t => t.rowId === firstRowId).forEach(t => { t.state = 'active'; t.isCurrent = true; });
+  }
+  renderGrid();
+}
+
+function backEdit() {
+  document.getElementById('grid-card').style.display='none';
+  document.getElementById('upload-card').style.display='block';
+}
+
+// ─── Drop zone ─────────────────────────────────────────────────
+const dz=document.getElementById('dz');
+dz.addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('drag');});
+dz.addEventListener('dragleave',()=>dz.classList.remove('drag'));
+dz.addEventListener('drop',e=>{e.preventDefault();dz.classList.remove('drag');handleFiles(e.dataTransfer.files);});
+document.getElementById('fi').addEventListener('change',e=>handleFiles(e.target.files));
+window.addEventListener('resize',()=>{if(document.getElementById('grid-card').style.display!=='none')renderGrid();});
+
+// ─── Public API ────────────────────────────────────────────────
+window.hopscotch = {
+  // Update completion (0–1) by label or index
+  updateProgress(ref, completion) {
+    const t = typeof ref === 'number'
+      ? gridData[ref]
+      : gridData.find(d => d.label.toLowerCase() === String(ref).toLowerCase());
+    if (!t) return;
+    t.completion = Math.min(1, Math.max(0, completion));
+    if (t.completion >= 1) { t.state = 'done'; t.isCurrent = false; }
+    else if (t.completion > 0 && t.state === 'future') { t.state = 'active'; }
+    renderGrid();
+  },
+  // Update score (0–100) by label or index — independent of completion
+  updateScore(ref, score) {
+    const t = typeof ref === 'number'
+      ? gridData[ref]
+      : gridData.find(d => d.label.toLowerCase() === String(ref).toLowerCase());
+    if (!t) return;
+    t.score = Math.min(100, Math.max(0, score));
+    renderGrid();
+  },
+  // Update both at once
+  updateModule(ref, { completion, score } = {}) {
+    if (completion !== undefined) this.updateProgress(ref, completion);
+    if (score      !== undefined) this.updateScore(ref, score);
+  },
+  // Bulk update: [{label, completion, score}, ...]
+  updateAll(updates) {
+    updates.forEach(u => this.updateModule(u.label ?? u.index, u));
+  },
+  getState() {
+    return gridData.map(t => ({ label: t.label, completion: t.completion, score: t.score, state: t.state }));
+  },
+};
+</script>
+</body>
+</html>
